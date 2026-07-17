@@ -1,0 +1,6 @@
+# Python bytecode cache — regenerated on import, never committed
+__pycache__/
+*.pyc
+
+# Local Claude Code settings (personal, not shared)
+.claude/settings.local.json

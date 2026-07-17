@@ -1,0 +1,41 @@
+{
+  "_comment": "TEMPLATE — /lucid setup generates ~/.claude/lucid/lucid-settings.json from this, substituting __HOME__ with $HOME. Do not point the scheduler at this template; it uses placeholder paths.",
+  "permissions": {
+    "allow": [
+      "Read",
+      "Edit(//__HOME__/.claude/projects/**)",
+      "Write(//__HOME__/.claude/projects/**)",
+      "Edit(//__HOME__/.claude/lucid/**)",
+      "Write(//__HOME__/.claude/lucid/**)",
+      "Skill(lucid)",
+      "Bash(git*)",
+      "Bash(find*)",
+      "Bash(ls*)",
+      "Bash(cat*)",
+      "Bash(head*)",
+      "Bash(tail*)",
+      "Bash(grep*)",
+      "Bash(mkdir*)",
+      "Bash(date*)",
+      "Bash(wc*)",
+      "Bash(tr*)",
+      "Bash(sed*)",
+      "Bash(echo*)"
+    ],
+    "deny": [
+      "Bash(rm*)",
+      "Bash(sudo*)",
+      "Bash(curl*)",
+      "Bash(wget*)",
+      "Bash(chmod*)",
+      "Bash(chown*)",
+      "Bash(mv*)",
+      "Bash(dd*)",
+      "Bash(launchctl*)",
+      "Bash(crontab*)",
+      "Bash(git push*)",
+      "Edit(//__HOME__/Library/**)",
+      "Write(//__HOME__/Library/**)"
+    ]
+  }
+}

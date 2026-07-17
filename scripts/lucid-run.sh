@@ -1,0 +1,44 @@
+#!/bin/bash
+# lucid-run.sh — the job a scheduled lucid runs (installed by `/lucid schedule`).
+#
+# Runs a headless curate pass over ALL memory stores under a SCOPED permission
+# allowlist (~/.claude/lucid/lucid-settings.json: writes locked to ~/.claude,
+# destructive/network commands denied — NO --dangerously-skip-permissions).
+# Loud + logged, never silent. Notification is NOT done here: the SessionStart
+# hook and the statusline read the review queue directly and surface pending
+# contradictions. Resolve is NEVER scheduled; this only curates (safe-apply + queue).
+
+set -uo pipefail
+LUCID_DIR="$HOME/.claude/lucid"
+LOG="$LUCID_DIR/lucid.log"
+REVIEW_DIR="$LUCID_DIR/review"
+SETTINGS="$LUCID_DIR/lucid-settings.json"
+mkdir -p "$REVIEW_DIR"
+
+log() { echo "[$(date +%FT%T)] $*" >> "$LOG"; }
+
+# launchd hands us a minimal PATH — restore the usual bins so `claude` resolves.
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null)}"
+if [ -z "$CLAUDE_BIN" ] || [ ! -x "$CLAUDE_BIN" ]; then
+  log "FATAL: claude binary not found (PATH=$PATH). Aborting."
+  exit 127
+fi
+if [ ! -f "$SETTINGS" ]; then
+  log "FATAL: scoped settings $SETTINGS missing. Aborting (refusing to run unscoped). Run '/lucid setup'."
+  exit 1
+fi
+
+log "lucid start (claude=$CLAUDE_BIN, settings=$SETTINGS)"
+
+# Curate all stores headless, constrained by the scoped allowlist. In -p mode any
+# tool not in the allowlist is denied automatically (no interactive prompt).
+if "$CLAUDE_BIN" -p "/lucid --all" --settings "$SETTINGS" >> "$LOG" 2>&1; then
+  log "curate pass completed"
+else
+  log "ERROR: curate pass exited $? (see log above)"
+fi
+
+items=$(grep -h '\[PENDING\]' "$REVIEW_DIR"/*.md 2>/dev/null | wc -l | tr -d ' ')
+log "pending contradictions after run: ${items:-0} (surfaced via SessionStart + statusline)"
+log "lucid end"

@@ -1,0 +1,275 @@
+---
+name: lucid
+description: Manually curate native Claude Code memory stores — dedup and reconcile in place (git-versioned for recovery), while holding value-contradictions for your review instead of auto-resolving them. User-invocable from any directory. Subcommands via args: (none)=curate, resolve, history, restore, setup, schedule, schedule-status, unschedule. Triggers on "/lucid", "curate memory", "lucid memory", "clean up memory store".
+---
+
+# lucid — manual memory curation
+
+A local, manual analog of Anthropic's Managed-Agents "dreaming": read a native memory
+store, tidy it, and version every change in git so nothing is ever lost.
+
+**Two tiers of change, by risk:**
+- **Safe hygiene** (merge exact/near duplicates, drop entries a newer one clearly
+  supersedes *without conflict*, fix formatting, rebuild `MEMORY.md`) → **applied in place
+  automatically.**
+- **Contradictions** (two entries assert *different values for the same fact* — e.g. name is
+  "Darren" vs "John") → **never auto-resolved.** They are queued to a review file and left
+  untouched in memory until the user resolves them via `/lucid resolve`.
+
+Everything is git-versioned, so any lucid run is fully reversible.
+
+---
+
+## Resolve the target store
+
+Native memory stores live at `~/.claude/projects/<slug>/memory/`, where `<slug>` is the
+project's absolute working-directory path with every `/` replaced by `-`.
+
+Parse the skill args (first token may be a subcommand: `resolve`, `history`, `restore`,
+`setup`, `schedule`, `schedule-status`, `unschedule`; otherwise it is a store selector for
+curate). Machine-specific scripts live in this skill's own `scripts/` directory — its absolute
+path is shown as "Base directory for this skill" on invocation; call it `$SKILL_DIR` below:
+
+- **No selector** → target the **current project**: `SLUG="$(echo "$PWD" | sed 's#/#-#g')"`.
+- **A name** (e.g. `jobs`) → match only stores that **actually contain memory files**. A bare
+  name also matches worktrees and subdir sessions that have **no** memories — ignore those:
+  ```bash
+  find "$HOME/.claude/projects" -maxdepth 2 -type d -name memory -path "*<name>*" | while read d; do
+    [ -n "$(ls "$d"/*.md 2>/dev/null)" ] && echo "$d"
+  done
+  ```
+  If exactly one populated store matches, use it. If several, list them and ask which. If none,
+  say so and stop.
+- **`--all`** → iterate every populated `~/.claude/projects/*/memory/` directory, running the
+  chosen operation on each independently.
+
+Then set the slug **directly** — do NOT build it via unquoted word-splitting (e.g. `set -- $x`).
+The shell here is **zsh**, which does not word-split unquoted variables, so that injects a
+leading space and corrupts every path. Use absolute paths; run each `git` with `-C "$STORE"`:
+
+```bash
+STORE="$HOME/.claude/projects/$SLUG/memory"
+GITDIR="$HOME/.claude/lucid/git/$SLUG.git"
+REVIEW="$HOME/.claude/lucid/review/$SLUG.md"
+GIT() { git --git-dir="$GITDIR" --work-tree="$STORE" -C "$STORE" "$@"; }
+mkdir -p "$HOME/.claude/lucid/git" "$HOME/.claude/lucid/review"
+[ -d "$GITDIR" ] || git init --bare "$GITDIR" >/dev/null   # first run bootstraps history
+```
+
+`.git` never lives inside the memory dir — the bare repo sits under `~/.claude/lucid/git/`,
+so the store stays pure `.md` files.
+
+If `$STORE` does not exist or has no `.md` files, report "no memory store here" and stop.
+
+---
+
+## Subcommand: curate  (default — `/lucid`, `/lucid <name>`, `/lucid --all`)
+
+For each target store:
+
+1. **Checkpoint.** Snapshot the current state before touching anything:
+   ```bash
+   GIT add -A && GIT commit -m "checkpoint: pre-lucid $(date +%F_%T)" || true
+   ```
+   (`|| true` because a clean tree has nothing to commit — that's fine.)
+
+2. **Read the whole store.** Read every `.md` file in `$STORE`. Do not skim — you need the
+   full set to spot cross-file duplication and contradictions.
+
+3. **Classify** each issue you find as SAFE or CONTRADICTION:
+   - SAFE: exact/near-duplicate facts; an entry a newer one plainly supersedes with no
+     conflicting claim; stale phrasing; malformed frontmatter; a missing/outdated `MEMORY.md`.
+   - CONTRADICTION: two entries make **incompatible claims about the same fact** (differing
+     values, a reversed decision, a changed config). **When unsure whether two entries truly
+     conflict, treat it as a CONTRADICTION** — over-flagging is cheap; a silent wrong merge is not.
+
+4. **Apply SAFE changes in place** with Edit/Write on the files in `$STORE`: merge duplicates
+   into the better-worded single fact, remove cleanly-superseded entries, fix frontmatter, and
+   rebuild `MEMORY.md` so its index matches the files present. Never drop information that
+   isn't preserved in a surviving entry.
+
+5. **Commit the safe pass:**
+   ```bash
+   GIT add -A && GIT commit -m "lucid: safe curation $(date +%F)" || true
+   ```
+
+6. **Queue contradictions — do NOT edit the conflicting files.** Append each to `$REVIEW`
+   using this block format (create the file with a header if absent):
+   ```markdown
+   ## [PENDING] <short fact label>   (queued <date>)
+   - A: `<fileA>` → "<verbatim entry A>"
+   - B: `<fileB>` → "<verbatim entry B>"
+   - Recency hint: <which is newer, from git log / frontmatter — a hint, not a verdict>
+   - Proposed: <your best guess + one line why>
+   ```
+
+7. **Report** to the user: how many safe changes were applied (with a one-line summary), and
+   how many contradictions were queued. If any were queued, tell them to run
+   `/lucid resolve <name>` to decide. Point them at `/lucid history <name>` to see the diff.
+
+---
+
+## Subcommand: resolve  (`/lucid resolve [<name>]`)
+
+1. Read `$REVIEW`. If missing or it has no `[PENDING]` blocks, say "nothing to resolve" and stop.
+
+2. Present the PENDING contradictions with the **`AskUserQuestion`** tool — **one question per
+   contradiction**, batched **up to 4 questions per call** (the UI renders them as tabs the user
+   moves between). If more than 4 are pending, make successive calls of 4 until all are covered.
+
+   Build each contradiction's question like this:
+   - `question`: "Which value is current for <fact>?"
+   - `header`: a short (≤12-char) label for the fact, e.g. `"User name"`.
+   - `multiSelect`: false (single winner → enables the `preview` pane).
+   - `options` (2–4; the tool auto-appends an "Other" free-text choice):
+     1. The **recency-hinted** value **first**, with `label` = the value and `"(Recommended)"`
+        appended; `description` = source file + when written; **`preview`** = the entry's
+        *verbatim* text.
+     2. The competing value(s) — same shape; `preview` = that entry's verbatim text.
+     3. *(optional)* `"Merge both"` when a sensible combined value exists (put the merged text
+        in its `preview`).
+     4. **Last option** — `label`: `"Chat about this"`, `description`: "Discuss before deciding;
+        leave this one unresolved for now."
+
+   The `preview` panes let the two conflicting entries sit side-by-side for comparison. **Never
+   pre-decide by recency** — "(Recommended)" is only a hint; the selection is the user's.
+
+3. Apply each answer with Edit/Write on the memory files: keep the chosen value, remove/merge
+   the rest, and update `MEMORY.md` if an index line changed.
+   - If the user chose **"Chat about this"** for an item, do NOT resolve it — discuss it in
+     chat and leave its `[PENDING]` block intact for a later pass.
+   - If they chose **"Other"** and typed a custom value, use that verbatim.
+
+4. Mark each handled block `[RESOLVED]` (record the chosen outcome) in `$REVIEW`; leave any
+   deferred items `[PENDING]`.
+
+5. Once all decisions are applied, commit:
+   ```bash
+   GIT add -A && GIT commit -m "lucid: resolved contradiction(s) $(date +%F)" || true
+   ```
+
+6. Report each resolution, and note any items deferred to discussion.
+
+---
+
+## Subcommand: history  (`/lucid history [<name>]`)
+
+Show the store's lucid history and let the user inspect any change:
+```bash
+GIT log --oneline --decorate -20
+```
+To show what a specific lucid run changed: `GIT show <sha>`. To see the current uncommitted drift
+since the last lucid: `GIT status` and `GIT diff`.
+
+---
+
+## Subcommand: restore  (`/lucid restore [<name>] [<sha>]`)
+
+Roll a store back to a previous snapshot.
+
+1. If no `<sha>` given, run `GIT log --oneline -20` and ask the user which snapshot to restore
+   (default offer: the pre-lucid checkpoint just before the most recent `lucid:` commit).
+2. Confirm the choice, then restore the working tree to that snapshot and commit the rollback:
+   ```bash
+   GIT checkout <sha> -- .
+   GIT add -A && GIT commit -m "lucid: restored to <sha> $(date +%F)" || true
+   ```
+3. Report what was restored. The store is now that snapshot; forward history is preserved (you
+   can roll forward again with another restore).
+
+---
+
+## Subcommand: setup  (`/lucid setup`)
+
+One-time per machine, idempotent. Generates the scoped permission file from the template and
+prepares runtime dirs (all runtime state lives under `~/.claude/lucid/`, never in the skill):
+
+```bash
+mkdir -p "$HOME/.claude/lucid/git" "$HOME/.claude/lucid/review"
+sed "s#__HOME__#$HOME#g" "$SKILL_DIR/scripts/lucid-settings.template.json" \
+    > "$HOME/.claude/lucid/lucid-settings.json"
+echo "generated ~/.claude/lucid/lucid-settings.json"
+```
+
+To wire the notifier surfaces, add to `~/.claude/settings.json` (see `README.md` for exact JSON):
+- **SessionStart** hook → `python3 "$SKILL_DIR/scripts/lucid_pending.py" --format session`
+- **statusLine** → `python3 "$SKILL_DIR/scripts/statusline.py"` (shows `model · dir (branch) · 🌙 N`)
+
+---
+
+## Subcommand: schedule  (`/lucid schedule [weekly|daily]`)
+
+Installs an **idempotent** launchd job (label `com.claude.lucid`) that runs
+`$SKILL_DIR/scripts/lucid-run.sh` on a cadence — a headless CURATE pass (`/lucid --all`) under
+the scoped allowlist. **Only curate is scheduled; resolve stays manual** (a scheduler can't
+drive the picker). You learn of queued contradictions via the SessionStart + statusline notifier.
+
+1. **Idempotency check FIRST — never create a duplicate:**
+   ```bash
+   PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
+   if [ -f "$PLIST" ] || launchctl list 2>/dev/null | grep -q com.claude.lucid; then
+     echo "Already scheduled:"; launchctl list | grep com.claude.lucid
+     /usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$PLIST" 2>/dev/null
+     echo "Run '/lucid unschedule' to remove (then re-run to change cadence)."
+     exit 0     # STOP — do not install a second job
+   fi
+   ```
+2. Ensure `~/.claude/lucid/lucid-settings.json` exists — else run `/lucid setup` first.
+3. Resolve the absolute claude path NOW (the interactive shell's PATH is right; launchd's isn't):
+   `CLAUDE_BIN="$(command -v claude)"` — abort if empty.
+4. Write `$PLIST`, baking `CLAUDE_BIN` + `HOME` into EnvironmentVariables and pointing at the
+   wrapper. Cadence: **weekly** = Sunday 09:00 (default); **daily** = drop `Weekday`.
+   ```xml
+   <?xml version="1.0" encoding="UTF-8"?>
+   <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+   <plist version="1.0"><dict>
+     <key>Label</key><string>com.claude.lucid</string>
+     <key>ProgramArguments</key>
+       <array><string>/bin/bash</string><string>SKILL_DIR/scripts/lucid-run.sh</string></array>
+     <key>EnvironmentVariables</key>
+       <dict><key>CLAUDE_BIN</key><string>CLAUDE_BIN_VALUE</string>
+             <key>HOME</key><string>HOME_VALUE</string></dict>
+     <key>StartCalendarInterval</key>
+       <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+     <key>StandardOutPath</key><string>HOME_VALUE/.claude/lucid/launchd.out.log</string>
+     <key>StandardErrorPath</key><string>HOME_VALUE/.claude/lucid/launchd.err.log</string>
+   </dict></plist>
+   ```
+   (Substitute `SKILL_DIR`, `CLAUDE_BIN_VALUE`, `HOME_VALUE` with the real values.)
+5. Load: `launchctl load "$PLIST"`.
+6. Report cadence, that resolve stays manual, and how you'll be notified.
+
+---
+
+## Subcommand: schedule-status  (`/lucid schedule-status`)
+
+```bash
+launchctl list | grep com.claude.lucid || echo "not scheduled"
+/usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$HOME/Library/LaunchAgents/com.claude.lucid.plist" 2>/dev/null
+tail -5 "$HOME/.claude/lucid/lucid.log" 2>/dev/null
+echo "pending: $(grep -h '\[PENDING\]' "$HOME/.claude/lucid/review/"*.md 2>/dev/null | wc -l | tr -d ' ')"
+```
+
+---
+
+## Subcommand: unschedule  (`/lucid unschedule`)
+
+```bash
+PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
+launchctl unload "$PLIST" 2>/dev/null || launchctl bootout "gui/$(id -u)/com.claude.lucid" 2>/dev/null
+rm -f "$PLIST"
+echo "unscheduled (job script, settings, git history, and logs are kept)"
+```
+
+---
+
+## Safety rules (apply to every subcommand)
+
+- **Always checkpoint-commit before mutating.** No edit to a memory file happens before step 1.
+- **Never auto-resolve a contradiction.** Conflicting *values* always go to the review queue.
+- **Never destroy un-preserved information.** A fact may only be removed if a surviving entry
+  still carries it, or the user explicitly chose to drop it in `resolve`.
+- **Report exactly what changed** — counts + one-line summaries, not "done."
+- **Scope stays per-store.** Never move facts between different projects' stores.
+- **Scheduled runs curate only.** The launchd job runs `/lucid --all` (safe-apply + queue) under
+  the scoped allowlist — it never resolves. Resolve is always manual/interactive.
