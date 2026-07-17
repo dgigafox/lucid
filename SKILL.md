@@ -27,8 +27,12 @@ project's absolute working-directory path with every `/` replaced by `-`.
 
 Parse the skill args (first token may be a subcommand: `resolve`, `history`, `restore`,
 `setup`, `schedule`, `schedule-status`, `unschedule`; otherwise it is a store selector for
-curate). Machine-specific scripts live in this skill's own `scripts/` directory — its absolute
-path is shown as "Base directory for this skill" on invocation; call it `$SKILL_DIR` below:
+curate). `--model <name>` is honored **only by `schedule`** (it pins the scheduled pass's
+model). If `--model` is passed to interactive curate/resolve, ignore it and note once:
+"--model only applies to scheduled runs; interactive /lucid uses your current session model —
+switch it with /model." Machine-specific scripts live in this skill's own `scripts/` directory —
+its absolute path is shown as "Base directory for this skill" on invocation; call it
+`$SKILL_DIR` below:
 
 - **No selector** → target the **current project**: `SLUG="$(echo "$PWD" | sed 's#/#-#g')"`.
 - **A name** (e.g. `jobs`) → match only stores that **actually contain memory files**. A bare
@@ -197,12 +201,19 @@ To wire the notifier surfaces, add to `~/.claude/settings.json` (see `README.md`
 
 ---
 
-## Subcommand: schedule  (`/lucid schedule [weekly|daily]`)
+## Subcommand: schedule  (`/lucid schedule [weekly|daily] [--model <name>]`)
 
 Installs an **idempotent** launchd job (label `com.claude.lucid`) that runs
 `$SKILL_DIR/scripts/lucid-run.sh` on a cadence — a headless CURATE pass (`/lucid --all`) under
 the scoped allowlist. **Only curate is scheduled; resolve stays manual** (a scheduler can't
 drive the picker). You learn of queued contradictions via the SessionStart + statusline notifier.
+
+Parse the args in any order: the `weekly`|`daily` token sets cadence (default `weekly`); an
+optional `--model <name>` pins the model for the scheduled pass only (`<name>` = an alias like
+`fable`/`sonnet`/`opus`/`haiku`, or a full model id — passed straight through to `claude`, which
+validates it). No `--model` → the run inherits your user-settings model (today's behavior).
+The chosen model lives in the plist's `LUCID_MODEL` env var, so it's a property of the schedule
+and `/lucid unschedule` removes it too.
 
 1. **Idempotency check FIRST — never create a duplicate:**
    ```bash
@@ -210,15 +221,17 @@ drive the picker). You learn of queued contradictions via the SessionStart + sta
    if [ -f "$PLIST" ] || launchctl list 2>/dev/null | grep -q com.claude.lucid; then
      echo "Already scheduled:"; launchctl list | grep com.claude.lucid
      /usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$PLIST" 2>/dev/null
-     echo "Run '/lucid unschedule' to remove (then re-run to change cadence)."
+     echo "model: $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_MODEL' "$PLIST" 2>/dev/null || echo 'default (your user settings)')"
+     echo "Run '/lucid unschedule' to remove (then re-run to change cadence or model)."
      exit 0     # STOP — do not install a second job
    fi
    ```
 2. Ensure `~/.claude/lucid/lucid-settings.json` exists — else run `/lucid setup` first.
 3. Resolve the absolute claude path NOW (the interactive shell's PATH is right; launchd's isn't):
    `CLAUDE_BIN="$(command -v claude)"` — abort if empty.
-4. Write `$PLIST`, baking `CLAUDE_BIN` + `HOME` into EnvironmentVariables and pointing at the
-   wrapper. Cadence: **weekly** = Sunday 09:00 (default); **daily** = drop `Weekday`.
+4. Write `$PLIST`, baking `CLAUDE_BIN` + `HOME` (and `LUCID_MODEL` **only when `--model` was
+   given**) into EnvironmentVariables and pointing at the wrapper. Cadence: **weekly** =
+   Sunday 09:00 (default); **daily** = drop `Weekday`.
    ```xml
    <?xml version="1.0" encoding="UTF-8"?>
    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -228,24 +241,30 @@ drive the picker). You learn of queued contradictions via the SessionStart + sta
        <array><string>/bin/bash</string><string>SKILL_DIR/scripts/lucid-run.sh</string></array>
      <key>EnvironmentVariables</key>
        <dict><key>CLAUDE_BIN</key><string>CLAUDE_BIN_VALUE</string>
-             <key>HOME</key><string>HOME_VALUE</string></dict>
+             <key>HOME</key><string>HOME_VALUE</string>
+             <!-- add the next line ONLY when --model was passed; omit it otherwise -->
+             <key>LUCID_MODEL</key><string>MODEL_VALUE</string></dict>
      <key>StartCalendarInterval</key>
        <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
      <key>StandardOutPath</key><string>HOME_VALUE/.claude/lucid/launchd.out.log</string>
      <key>StandardErrorPath</key><string>HOME_VALUE/.claude/lucid/launchd.err.log</string>
    </dict></plist>
    ```
-   (Substitute `SKILL_DIR`, `CLAUDE_BIN_VALUE`, `HOME_VALUE` with the real values.)
+   (Substitute `SKILL_DIR`, `CLAUDE_BIN_VALUE`, `HOME_VALUE`, `MODEL_VALUE` with the real values.
+   When no `--model` was given, delete the `LUCID_MODEL` key/line entirely.)
 5. Load: `launchctl load "$PLIST"`.
-6. Report cadence, that resolve stays manual, and how you'll be notified.
+6. Report cadence, the model (or "default" when unpinned), that resolve stays manual, and how
+   you'll be notified.
 
 ---
 
 ## Subcommand: schedule-status  (`/lucid schedule-status`)
 
 ```bash
+PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
 launchctl list | grep com.claude.lucid || echo "not scheduled"
-/usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$HOME/Library/LaunchAgents/com.claude.lucid.plist" 2>/dev/null
+/usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$PLIST" 2>/dev/null
+echo "model: $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_MODEL' "$PLIST" 2>/dev/null || echo 'default (your user settings)')"
 tail -5 "$HOME/.claude/lucid/lucid.log" 2>/dev/null
 echo "pending: $(grep -h '\[PENDING\]' "$HOME/.claude/lucid/review/"*.md 2>/dev/null | wc -l | tr -d ' ')"
 ```

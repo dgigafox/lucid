@@ -29,11 +29,18 @@ if [ ! -f "$SETTINGS" ]; then
   exit 1
 fi
 
-log "lucid start (claude=$CLAUDE_BIN, settings=$SETTINGS)"
+log "lucid start (claude=$CLAUDE_BIN, settings=$SETTINGS, model=${LUCID_MODEL:-default})"
+
+# Optional model override, baked into the launchd plist as LUCID_MODEL by
+# `/lucid schedule --model`. Unset -> claude falls back to your user-settings model.
+MODEL_ARGS=()
+[ -n "${LUCID_MODEL:-}" ] && MODEL_ARGS=(--model "$LUCID_MODEL")
 
 # Curate all stores headless, constrained by the scoped allowlist. In -p mode any
 # tool not in the allowlist is denied automatically (no interactive prompt).
-if "$CLAUDE_BIN" -p "/lucid --all" --settings "$SETTINGS" >> "$LOG" 2>&1; then
+# Note: ${MODEL_ARGS[@]+...} guard is required — under `set -u`, macOS bash 3.2
+# treats "${MODEL_ARGS[@]}" as an unbound-variable error when the array is empty.
+if "$CLAUDE_BIN" -p "/lucid --all" --settings "$SETTINGS" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} >> "$LOG" 2>&1; then
   log "curate pass completed"
 else
   log "ERROR: curate pass exited $? (see log above)"
