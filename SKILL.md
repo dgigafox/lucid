@@ -34,7 +34,10 @@ switch it with /model." Machine-specific scripts live in this skill's own `scrip
 its absolute path is shown as "Base directory for this skill" on invocation; call it
 `$SKILL_DIR` below:
 
-- **No selector** → target the **current project**: `SLUG="$(echo "$PWD" | sed 's#/#-#g')"`.
+- **No selector** → target the **current project**: `SLUG="$(echo "$PWD" | sed 's#[/.]#-#g')"`.
+  Claude Code's store slug maps both `/` **and** `.` to `-`, so `/Users/me/.claude/x` →
+  `-Users-me--claude-x`. Replacing only `/` misses every dotted path (e.g. anything under
+  `.claude`) and would falsely report "no memory store here".
 - **A name** (e.g. `jobs`) → match only stores that **actually contain memory files**. A bare
   name also matches worktrees and subdir sessions that have **no** memories — ignore those:
   ```bash
