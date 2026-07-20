@@ -4,7 +4,7 @@
 Shared by two surfaces:
   --format session : JSON for a SessionStart hook. `systemMessage` is shown to
                      the user; `additionalContext` (pending case only) is injected
-                     into Claude's context so /lucid can act on it.
+                     into Claude's context so /lucid:resolve can act on it.
   --format badge   : compact "🌙 N" for a statusline segment (silent when clear).
 Prints nothing when there is nothing pending. Portable: no hardcoded paths.
 """
@@ -49,13 +49,13 @@ def main():
     if total == 0:
         return  # nothing pending -> print nothing
 
-    lines = [f"- {name}: {n} pending → `/lucid resolve {name}`" for name, n in stores]
+    lines = [f"- {name}: {n} pending → `/lucid:resolve {name}`" for name, n in stores]
     block = (
         "## 🌙 Lucid — contradictions awaiting your review\n"
         f"{total} queued across {len(stores)} store(s):\n" + "\n".join(lines)
     )
     print(json.dumps({
-        "systemMessage": f"🌙 Lucid — {total} contradiction(s) awaiting review (/lucid resolve)",
+        "systemMessage": f"🌙 Lucid — {total} contradiction(s) awaiting review (/lucid:resolve)",
         "hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": block,

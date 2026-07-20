@@ -5,6 +5,35 @@ All notable changes to the **lucid** skill are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-07-20
+
+lucid is now a **Claude Code plugin**, installable and updatable via the plugin system instead
+of being copied into `~/.claude/skills/`.
+
+### Changed (breaking)
+- **Distributed as a plugin.** Install with `/plugin marketplace add dgigafox/claude-plugins`
+  then `/plugin install lucid@dgigafox`; update with `/plugin marketplace update dgigafox`.
+- **Commands are namespaced.** Bare `/lucid …` is gone (plugin skills are always namespaced);
+  every verb is now `/lucid:<verb>`. Natural-language auto-invocation is unchanged.
+- **One skill per verb.** The single args-based `SKILL.md` is split into
+  `skills/{curate,resolve,history,restore,setup,schedule,emit}/SKILL.md`, so each verb shows in
+  the `/` menu and is independently auto-invocable. `curate` is the former default `/lucid`.
+- **`schedule` absorbs its siblings.** `schedule-status` → `/lucid:schedule status`;
+  `unschedule` → `/lucid:schedule off`.
+
+### Added
+- **Shared `reference/`** — `store-resolution.md` (selector, paths, safety rules) and
+  `classification.md` (SAFE vs CONTRADICTION taxonomy + review-block format), read by each verb
+  so the logic lives in exactly one place.
+- **Bundled SessionStart notifier** (`hooks/hooks.json` via `${CLAUDE_PLUGIN_ROOT}`) — activates
+  automatically on install; no manual settings edit.
+- **`/lucid:setup` materializes** `statusline.py` + `lucid_pending.py` to `~/.claude/lucid/bin/`
+  so the statusLine command has a stable path that survives plugin updates (re-run after update).
+
+### Internal
+- `scripts/lucid-run.sh` calls `/lucid:emit`; the scoped template allows `Skill(lucid:emit)`;
+  the launchd plist resolves `lucid-run.sh` from the plugin root (`$SKILL_DIR/../..`).
+
 ## [0.2.0] - 2026-07-20
 
 Scheduled curation now runs reliably on a laptop **and actually applies changes**. The

@@ -1,5 +1,5 @@
 #!/bin/bash
-# lucid-run.sh — the job a scheduled lucid runs (installed by `/lucid schedule`).
+# lucid-run.sh — the job a scheduled lucid runs (installed by `/lucid:schedule`).
 #
 # Runs a headless curate pass over ALL memory stores under a SCOPED permission
 # allowlist (~/.claude/lucid/lucid-settings.json: writes locked to ~/.claude,
@@ -47,19 +47,19 @@ if [ -z "$CLAUDE_BIN" ] || [ ! -x "$CLAUDE_BIN" ]; then
   exit 127
 fi
 if [ ! -f "$SETTINGS" ]; then
-  log "FATAL: scoped settings $SETTINGS missing. Aborting (refusing to run unscoped). Run '/lucid setup'."
+  log "FATAL: scoped settings $SETTINGS missing. Aborting (refusing to run unscoped). Run '/lucid:setup'."
   exit 1
 fi
 
 log "lucid start (claude=$CLAUDE_BIN, settings=$SETTINGS, model=${LUCID_MODEL:-default})"
 
 # Optional model override, baked into the launchd plist as LUCID_MODEL by
-# `/lucid schedule --model`. Unset -> claude falls back to your user-settings model.
+# `/lucid:schedule --model`. Unset -> claude falls back to your user-settings model.
 MODEL_ARGS=()
 [ -n "${LUCID_MODEL:-}" ] && MODEL_ARGS=(--model "$LUCID_MODEL")
 
 # Scheduled curate = EMIT + APPLY. Claude Code's Edit/Write tools can't touch ~/.claude
-# (protected config dir), so we never edit with Claude here: `/lucid emit` only READS the
+# (protected config dir), so we never edit with Claude here: `/lucid:emit` only READS the
 # stores and PRINTS a change-set, then lucid_apply.py writes it with plain Python file ops
 # (which the OS permits and Claude's tool gate never sees). Read-only for Claude, so the
 # scoped allowlist just needs Read + git/find/grep — no Edit permission required.
@@ -67,7 +67,7 @@ MODEL_ARGS=()
 # treats "${MODEL_ARGS[@]}" as an unbound-variable error when the array is empty.
 # `< /dev/null` so claude never waits on stdin (it otherwise stalls ~3s waiting for piped
 # input and warns "no stdin data received"); emit reads the stores, not stdin.
-if "$CLAUDE_BIN" -p "/lucid emit" --settings "$SETTINGS" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} < /dev/null 2>>"$LOG" \
+if "$CLAUDE_BIN" -p "/lucid:emit" --settings "$SETTINGS" ${MODEL_ARGS[@]+"${MODEL_ARGS[@]}"} < /dev/null 2>>"$LOG" \
      | python3 "$HERE/lucid_apply.py" >> "$LOG" 2>&1; then
   log "emit+apply completed"
 else

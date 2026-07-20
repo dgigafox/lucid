@@ -1,11 +1,11 @@
 {
-  "_comment": "TEMPLATE — /lucid setup generates ~/.claude/lucid/lucid-settings.json from this, substituting __HOME__ with $HOME. Do not point the scheduler at this template; it uses placeholder paths.",
+  "_comment": "TEMPLATE — /lucid:setup generates ~/.claude/lucid/lucid-settings.json from this, substituting __HOME__ with $HOME. Do not point the scheduler at this template; it uses placeholder paths.",
   "permissions": {
     "allow": [
       "Read",
       "Edit(/__HOME__/.claude/projects/**)",
       "Edit(/__HOME__/.claude/lucid/**)",
-      "Skill(lucid)",
+      "Skill(lucid:emit)",
       "Bash(git*)",
       "Bash(find*)",
       "Bash(ls*)",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""lucid_apply.py — apply a lucid change-set emitted by `claude -p "/lucid emit"`.
+"""lucid_apply.py — apply a lucid change-set emitted by `claude -p "/lucid:emit"`.
 
 Claude Code's Edit/Write tools refuse to modify anything under ~/.claude (protected
-config dir), so the scheduled run never edits files with Claude. Instead `/lucid emit`
+config dir), so the scheduled run never edits files with Claude. Instead `/lucid:emit`
 prints a change-set, and THIS script applies it with plain Python file writes + git —
 ordinary user file operations, which the OS permits and Claude Code's tool gate never sees.
 

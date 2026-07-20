@@ -1,0 +1,12 @@
+{
+  "name": "lucid",
+  "version": "0.3.0",
+  "description": "Manually curate native Claude Code memory stores — dedup and reconcile in place (git-versioned for recovery), while holding value-contradictions for your review instead of auto-resolving them. Verbs: /lucid:curate, /lucid:resolve, /lucid:history, /lucid:restore, /lucid:setup, /lucid:schedule. Triggers on 'curate memory', 'clean up memory store', 'lucid memory'.",
+  "author": {
+    "name": "Darren Gegantino"
+  },
+  "homepage": "https://github.com/dgigafox/lucid",
+  "repository": "https://github.com/dgigafox/lucid",
+  "license": "MIT",
+  "keywords": ["memory", "curation", "claude-code", "git", "dreaming"]
+}
