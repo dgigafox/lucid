@@ -3,8 +3,8 @@
   "permissions": {
     "allow": [
       "Read",
-      "Edit(//__HOME__/.claude/projects/**)",
-      "Edit(//__HOME__/.claude/lucid/**)",
+      "Edit(/__HOME__/.claude/projects/**)",
+      "Edit(/__HOME__/.claude/lucid/**)",
       "Skill(lucid)",
       "Bash(git*)",
       "Bash(find*)",
@@ -32,7 +32,7 @@
       "Bash(launchctl*)",
       "Bash(crontab*)",
       "Bash(git push*)",
-      "Edit(//__HOME__/Library/**)"
+      "Edit(/__HOME__/Library/**)"
     ]
   }
 }
