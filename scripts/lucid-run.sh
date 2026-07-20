@@ -17,6 +17,27 @@ mkdir -p "$REVIEW_DIR"
 
 log() { echo "[$(date +%FT%T)] $*" >> "$LOG"; }
 
+STAMP="$LUCID_DIR/last-run.epoch"
+GATEFILE="$LUCID_DIR/last-gate.txt"
+gate_skip() { echo "[$(date +%FT%T)] skip: $*" > "$GATEFILE"; exit 0; }
+
+# --- schedule gate (elapsed-time cadence: daily=1, weekly=7) ---
+# launchd fires this wrapper as a heartbeat (StartInterval) and at login (RunAtLoad).
+# The gate runs the curate pass only once the cadence period has elapsed since the last
+# run, using a persisted epoch stamp — so reboots and sleep can't reset progress (the
+# failure StartCalendarInterval had). Skips are cheap + silent (last-gate.txt only, never
+# lucid.log, so no-op heartbeats don't bloat the run log). LUCID_TEST_NOW_EPOCH is a seam.
+every_days="${LUCID_EVERY_DAYS:-1}"
+now_epoch="${LUCID_TEST_NOW_EPOCH:-$(date +%s)}"
+last="$(cat "$STAMP" 2>/dev/null)"
+if [ -n "$last" ]; then
+  elapsed_days=$(( (now_epoch - last) / 86400 ))
+  if [ "$elapsed_days" -lt "$every_days" ]; then
+    gate_skip "last run ${elapsed_days}d ago (< ${every_days}d cadence)"
+  fi
+fi
+echo "[$(date +%FT%T)] pass: cadence=${every_days}d last=${last:-never}" > "$GATEFILE"
+
 # launchd hands us a minimal PATH — restore the usual bins so `claude` resolves.
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$HOME/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
 CLAUDE_BIN="${CLAUDE_BIN:-$(command -v claude 2>/dev/null)}"
@@ -45,6 +66,8 @@ if "$CLAUDE_BIN" -p "/lucid --all" --settings "$SETTINGS" ${MODEL_ARGS[@]+"${MOD
 else
   log "ERROR: curate pass exited $? (see log above)"
 fi
+
+echo "$now_epoch" > "$STAMP"   # one run per cadence period, regardless of curate exit code
 
 items=$(grep -h '\[PENDING\]' "$REVIEW_DIR"/*.md 2>/dev/null | wc -l | tr -d ' ')
 log "pending contradictions after run: ${items:-0} (surfaced via SessionStart + statusline)"

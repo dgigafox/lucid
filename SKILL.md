@@ -225,26 +225,50 @@ To wire the notifier surfaces, add to `~/.claude/settings.json` (see `README.md`
 
 ---
 
-## Subcommand: schedule  (`/lucid schedule [weekly|daily] [--model <name>]`)
+## Subcommand: schedule  (`/lucid schedule [daily|weekly] [--model <name>]`)
 
 Installs an **idempotent** launchd job (label `com.claude.lucid`) that runs
-`$SKILL_DIR/scripts/lucid-run.sh` on a cadence — a headless CURATE pass (`/lucid --all`) under
-the scoped allowlist. **Only curate is scheduled; resolve stays manual** (a scheduler can't
-drive the picker). You learn of queued contradictions via the SessionStart + statusline notifier.
+`$SKILL_DIR/scripts/lucid-run.sh` — a headless CURATE pass (`/lucid --all`) under the scoped
+allowlist. **Only curate is scheduled; resolve stays manual** (a scheduler can't drive the
+picker). You learn of queued contradictions via the SessionStart + statusline notifier.
 
-Parse the args in any order: the `weekly`|`daily` token sets cadence (default `weekly`); an
-optional `--model <name>` pins the model for the scheduled pass only (`<name>` = an alias like
-`fable`/`sonnet`/`opus`/`haiku`, or a full model id — passed straight through to `claude`, which
-validates it). No `--model` → the run inherits your user-settings model (today's behavior).
-The chosen model lives in the plist's `LUCID_MODEL` env var, so it's a property of the schedule
-and `/lucid unschedule` removes it too.
+**How the trigger works.** The plist uses `StartInterval` (hourly heartbeat) + `RunAtLoad`
+— NOT `StartCalendarInterval`. On a laptop, `StartCalendarInterval` silently misses its fire
+when the Mac is asleep at the target time (observed: `runs = 0` for weeks). Instead the job
+fires **at login (`RunAtLoad`) and hourly while the Mac is on (`StartInterval`)**, and the
+wrapper's gate decides whether enough time has elapsed to actually run. There is deliberately
+**no time-of-day** — the pass runs when you turn the computer on or while it's on, once its
+cadence period has elapsed. The cadence lives in the `LUCID_EVERY_DAYS` env var
+(`1` = daily, `7` = weekly), and the elapsed-time stamp survives reboots and sleep.
+
+**Cadence — only `daily` or `weekly`:**
+
+| Arg | `LUCID_EVERY_DAYS` |
+|-----|--------------------|
+| `daily` | `1` |
+| `weekly` | `7` |
+
+**Resolving the cadence arg:**
+- **`daily` or `weekly` given** → use it directly.
+- **Bare `/lucid schedule` (no cadence)** → **ask the user** with the `AskUserQuestion` tool:
+  one question, `header` `"Cadence"`, two options — `Daily` ("Curate once a day") and
+  `Weekly` ("Curate once a week"). Use their pick. Do NOT default silently.
+- **Anything else** (`every 4pm`, `monthly`, `hourly`, a typo, …) → **install nothing.** Say
+  only `daily` and `weekly` are supported (lucid uses `StartInterval`, so there's no
+  time-of-day), then ask the same `AskUserQuestion` daily/weekly prompt and proceed with
+  their pick.
+
+`--model <name>` may appear anywhere in the args; it pins the scheduled pass's model
+(`fable`/`sonnet`/`opus`/`haiku` or a full id — passed straight to `claude`). No `--model` →
+inherits your user-settings model. It lives in the plist's `LUCID_MODEL` env var, so
+`/lucid unschedule` removes it too.
 
 1. **Idempotency check FIRST — never create a duplicate:**
    ```bash
    PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
    if [ -f "$PLIST" ] || launchctl list 2>/dev/null | grep -q com.claude.lucid; then
      echo "Already scheduled:"; launchctl list | grep com.claude.lucid
-     /usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$PLIST" 2>/dev/null
+     echo "cadence: every $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_EVERY_DAYS' "$PLIST" 2>/dev/null) day(s)"
      echo "model: $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_MODEL' "$PLIST" 2>/dev/null || echo 'default (your user settings)')"
      echo "Run '/lucid unschedule' to remove (then re-run to change cadence or model)."
      exit 0     # STOP — do not install a second job
@@ -253,9 +277,9 @@ and `/lucid unschedule` removes it too.
 2. Ensure `~/.claude/lucid/lucid-settings.json` exists — else run `/lucid setup` first.
 3. Resolve the absolute claude path NOW (the interactive shell's PATH is right; launchd's isn't):
    `CLAUDE_BIN="$(command -v claude)"` — abort if empty.
-4. Write `$PLIST`, baking `CLAUDE_BIN` + `HOME` (and `LUCID_MODEL` **only when `--model` was
-   given**) into EnvironmentVariables and pointing at the wrapper. Cadence: **weekly** =
-   Sunday 09:00 (default); **daily** = drop `Weekday`.
+4. Write `$PLIST`, baking `CLAUDE_BIN` + `HOME` + resolved `LUCID_EVERY_DAYS` (and
+   `LUCID_MODEL` **only when `--model` was given**) into EnvironmentVariables, and using
+   `StartInterval` + `RunAtLoad`:
    ```xml
    <?xml version="1.0" encoding="UTF-8"?>
    <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -266,19 +290,26 @@ and `/lucid unschedule` removes it too.
      <key>EnvironmentVariables</key>
        <dict><key>CLAUDE_BIN</key><string>CLAUDE_BIN_VALUE</string>
              <key>HOME</key><string>HOME_VALUE</string>
+             <key>LUCID_EVERY_DAYS</key><string>EVERY_DAYS_VALUE</string>
              <!-- add the next line ONLY when --model was passed; omit it otherwise -->
              <key>LUCID_MODEL</key><string>MODEL_VALUE</string></dict>
-     <key>StartCalendarInterval</key>
-       <dict><key>Weekday</key><integer>0</integer><key>Hour</key><integer>9</integer><key>Minute</key><integer>0</integer></dict>
+     <key>StartInterval</key><integer>3600</integer>
+     <key>RunAtLoad</key><true/>
      <key>StandardOutPath</key><string>HOME_VALUE/.claude/lucid/launchd.out.log</string>
      <key>StandardErrorPath</key><string>HOME_VALUE/.claude/lucid/launchd.err.log</string>
    </dict></plist>
    ```
-   (Substitute `SKILL_DIR`, `CLAUDE_BIN_VALUE`, `HOME_VALUE`, `MODEL_VALUE` with the real values.
-   When no `--model` was given, delete the `LUCID_MODEL` key/line entirely.)
-5. Load: `launchctl load "$PLIST"`.
-6. Report cadence, the model (or "default" when unpinned), that resolve stays manual, and how
-   you'll be notified.
+   (Substitute `SKILL_DIR`, `CLAUDE_BIN_VALUE`, `HOME_VALUE`, `EVERY_DAYS_VALUE`,
+   `MODEL_VALUE` with the real values — `EVERY_DAYS_VALUE` is `1` or `7`. When no `--model`
+   was given, delete the `LUCID_MODEL` key/line entirely.)
+5. Load: `launchctl load "$PLIST"`. `RunAtLoad` means the first heartbeat fires immediately;
+   with no prior stamp the gate runs one curate pass right away (confirms the job works), then
+   holds to the cadence.
+6. Report clearly that scheduling will **run now** (an immediate first curate on setup) and
+   then repeat **every 24 hours** (daily) or **every 24×7 hours = 7 days** (weekly)
+   thereafter — measured from each actual run, running the next time the Mac is on/awake once
+   that period has elapsed. Also report the model (or "default" when unpinned), that resolve
+   stays manual, and how you'll be notified.
 
 ---
 
@@ -287,11 +318,17 @@ and `/lucid unschedule` removes it too.
 ```bash
 PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
 launchctl list | grep com.claude.lucid || echo "not scheduled"
-/usr/libexec/PlistBuddy -c 'Print :StartCalendarInterval' "$PLIST" 2>/dev/null
+echo "cadence: every $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_EVERY_DAYS' "$PLIST" 2>/dev/null) day(s)  (heartbeat $(/usr/libexec/PlistBuddy -c 'Print :StartInterval' "$PLIST" 2>/dev/null)s)"
 echo "model: $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:LUCID_MODEL' "$PLIST" 2>/dev/null || echo 'default (your user settings)')"
+LAST="$(cat "$HOME/.claude/lucid/last-run.epoch" 2>/dev/null)"
+echo "last actual run: $([ -n "$LAST" ] && date -r "$LAST" '+%F %T' || echo 'never')"
+echo "last gate: $(cat "$HOME/.claude/lucid/last-gate.txt" 2>/dev/null || echo '(none yet)')"
 tail -5 "$HOME/.claude/lucid/lucid.log" 2>/dev/null
 echo "pending: $(grep -h '\[PENDING\]' "$HOME/.claude/lucid/review/"*.md 2>/dev/null | wc -l | tr -d ' ')"
 ```
+
+`last actual run` is the cadence stamp (a real curate); `last gate` is the most recent
+heartbeat's decision (why it ran or skipped). The heartbeat firing is not itself a run.
 
 ---
 
@@ -300,7 +337,7 @@ echo "pending: $(grep -h '\[PENDING\]' "$HOME/.claude/lucid/review/"*.md 2>/dev/
 ```bash
 PLIST="$HOME/Library/LaunchAgents/com.claude.lucid.plist"
 launchctl unload "$PLIST" 2>/dev/null || launchctl bootout "gui/$(id -u)/com.claude.lucid" 2>/dev/null
-rm -f "$PLIST"
+rm -f "$PLIST" "$HOME/.claude/lucid/last-run.epoch" "$HOME/.claude/lucid/last-gate.txt"
 echo "unscheduled (job script, settings, git history, and logs are kept)"
 ```
 
